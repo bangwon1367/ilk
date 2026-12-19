@@ -1,0 +1,7 @@
+# Normalise line endings so Windows checkouts don’t rewrite the whole tree.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.exe binary
+*.png binary
