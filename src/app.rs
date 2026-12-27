@@ -246,7 +246,9 @@ impl App {
 
     /// Decrypt only far enough to read each title, so the list is readable.
     fn spawn_title_peek(&mut self, ctx: &egui::Context) {
-        if self.device_id.chars().count() != core::DEVICE_ID_LEN || self.books.is_empty() {
+        if core::verify_credentials(&self.device_id, &self.user_idx).is_err()
+            || self.books.is_empty()
+        {
             return;
         }
         self.generation += 1;
@@ -290,10 +292,17 @@ impl App {
             self.log(LogLevel::Error, "Nothing selected.");
             return;
         }
-        if let Err(err) = core::verify_credentials(&self.device_id, &self.user_idx) {
+        if let Err(err) = core::verify_user_idx(&self.user_idx) {
             self.log(LogLevel::Error, err.to_string());
-            self.status = "Check your credentials".to_string();
+            self.status = "Check your user index".to_string();
             return;
+        }
+        if !self.device_id.is_empty() {
+            if let Err(err) = core::verify_credentials(&self.device_id, &self.user_idx) {
+                self.log(LogLevel::Error, err.to_string());
+                self.status = "Check your credentials".to_string();
+                return;
+            }
         }
         self.remember_credentials();
 

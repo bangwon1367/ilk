@@ -61,16 +61,16 @@ fn main() -> ExitCode {
 
 fn run(args: Args) -> Result<usize, String> {
     let auto = credentials::load();
-    let device_id = args
-        .device_id
-        .or(auto.device_id)
-        .ok_or("no device ID: pass --device-id or install the desktop app")?;
+    let device_id = args.device_id.or(auto.device_id).unwrap_or_default();
     let user_idx = args
         .user_idx
         .or(auto.user_idx)
         .ok_or("no user index: pass --user-idx or install the desktop app")?;
 
-    core::verify_credentials(&device_id, &user_idx).map_err(|e| e.to_string())?;
+    core::verify_user_idx(&user_idx).map_err(|e| e.to_string())?;
+    if !device_id.is_empty() {
+        core::verify_credentials(&device_id, &user_idx).map_err(|e| e.to_string())?;
+    }
 
     let library = match args.library {
         Some(path) => path,

@@ -101,7 +101,12 @@ fn read_cache(path: &Path) -> Credentials {
     let stored: Stored = serde_json::from_str(&text).unwrap_or_default();
     Credentials {
         device_id: stored.device_id.filter(|value| is_uuid(value)),
-        user_idx: stored.user_idx.filter(|value| !value.trim().is_empty()),
+        user_idx: stored.user_idx.filter(|value| {
+            let trimmed = value.trim();
+            !trimmed.is_empty()
+                && trimmed.len() <= 12
+                && trimmed.bytes().all(|byte| byte.is_ascii_digit())
+        }),
     }
 }
 
@@ -135,6 +140,9 @@ fn scan_file(path: &Path) -> Credentials {
     let Ok(bytes) = fs::read(path) else {
         return Credentials::default();
     };
+    if bytes.len() as u64 > MAX_SCAN_BYTES {
+        return Credentials::default();
+    }
     let text = String::from_utf8_lossy(&bytes);
 
     let mut credentials = Credentials::default();
@@ -171,6 +179,12 @@ fn candidate_files(root: &Path) -> Vec<PathBuf> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
             if path.is_dir() {
                 if depth < 3 {
                     queue.push((path, depth + 1));
