@@ -204,10 +204,32 @@ fn read_dir_entries(dir: &Path) -> Vec<PathBuf> {
 
 /// Validate the two values a user has to obtain from the desktop app.
 pub fn verify_credentials(device_id: &str, user_idx: &str) -> Result<()> {
-    if device_id.chars().count() != DEVICE_ID_LEN {
-        return Err(Error::InvalidDeviceId(device_id.chars().count()));
+    verify_device_id(device_id)?;
+    verify_user_idx(user_idx)
+}
+
+fn verify_device_id(device_id: &str) -> Result<()> {
+    let valid = device_id.len() == DEVICE_ID_LEN
+        && device_id
+            .bytes()
+            .enumerate()
+            .all(|(index, byte)| match index {
+                8 | 13 | 18 | 23 => byte == b'-',
+                _ => byte.is_ascii_hexdigit(),
+            });
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::InvalidDeviceId(device_id.chars().count()))
     }
-    if user_idx.trim().is_empty() {
+}
+
+pub fn verify_user_idx(user_idx: &str) -> Result<()> {
+    let trimmed = user_idx.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 12
+        || !trimmed.bytes().all(|byte| byte.is_ascii_digit())
+    {
         return Err(Error::InvalidUserIndex);
     }
     Ok(())
@@ -215,9 +237,7 @@ pub fn verify_credentials(device_id: &str, user_idx: &str) -> Result<()> {
 
 /// `%APPDATA%\<app>\library\_<user_idx>` (Windows only, by design).
 pub fn library_path(user_idx: &str) -> Result<PathBuf> {
-    if user_idx.trim().is_empty() {
-        return Err(Error::InvalidUserIndex);
-    }
+    verify_user_idx(user_idx)?;
     let appdata = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .ok_or(Error::NoAppData)?;
@@ -321,6 +341,7 @@ fn comic_key(device_id: &str) -> Result<[u8; 16]> {
 
 /// Decrypt every image entry of a comic archive and repack it as a plain ZIP.
 fn decrypt_comic(raw: &[u8], device_id: &str) -> Result<Vec<u8>> {
+    const MAX_COMIC_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
     let key = comic_key(device_id)?;
     let mut archive =
         zip::ZipArchive::new(Cursor::new(raw)).map_err(|err| Error::ZipArchive(err.to_string()))?;
@@ -341,6 +362,9 @@ fn decrypt_comic(raw: &[u8], device_id: &str) -> Result<Vec<u8>> {
                     .add_directory(name.trim_end_matches('/'), options)
                     .map_err(|err| Error::ZipArchive(err.to_string()))?;
                 continue;
+            }
+            if entry.size() > MAX_COMIC_ENTRY_BYTES {
+                return Err(Error::ComicEntry(entry.size() as usize));
             }
             let mut data = Vec::new();
             entry.read_to_end(&mut data)?;
@@ -370,7 +394,7 @@ fn decrypt_comic_entry(name: &str, data: &[u8], key: &[u8; 16]) -> Result<Vec<u8
     if !is_image || already_plain || data.is_empty() {
         return Ok(data.to_vec());
     }
-    if (data.len() - 16) % 16 != 0 || data.len() < 32 {
+    if data.len() < 32 || (data.len() - 16) % 16 != 0 {
         return Err(Error::ComicEntry(data.len()));
     }
     aes_cbc_decrypt(key, &data[..16], &data[16..])
@@ -545,7 +569,7 @@ pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    for i in 1..1000 {
+    for i in 1usize.. {
         let name = if ext.is_empty() {
             format!("{stem} ({i})")
         } else {
@@ -645,7 +669,11 @@ fn epub_title(contents: &[u8]) -> Option<String> {
 }
 
 fn read_zip_entry(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
+    const MAX_METADATA_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
     let mut file = archive.by_name(name).ok()?;
+    if file.size() > MAX_METADATA_ENTRY_BYTES {
+        return None;
+    }
     let mut buffer = Vec::new();
     file.read_to_end(&mut buffer).ok()?;
     Some(buffer)
@@ -877,8 +905,25 @@ mod tests {
             Err(Error::InvalidDeviceId(3))
         ));
         assert!(matches!(
-            verify_credentials("0123456789abcdef0123456789abcdef0123", " "),
+            verify_credentials("11111111-2222-3333-4444-555555555555", " ",),
             Err(Error::InvalidUserIndex)
+        ));
+    }
+
+    #[test]
+    fn rejects_malformed_credentials() {
+        assert!(verify_credentials("11111111222233334444555555555555", "42",).is_err());
+        assert!(
+            verify_credentials("11111111-2222-3333-4444-555555555555", "../../library",).is_err()
+        );
+        assert!(verify_credentials("11111111-2222-3333-4444-555555555555", "１２３",).is_err());
+    }
+
+    #[test]
+    fn rejects_short_comic_image_payload_cleanly() {
+        assert!(matches!(
+            decrypt_comic_entry("__ridi__0.jpg", &[0u8; 15], &[0u8; 16]),
+            Err(Error::ComicEntry(15))
         ));
     }
 
